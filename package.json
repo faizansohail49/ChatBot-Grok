@@ -2,43 +2,14 @@
   "name": "chatbot",
   "private": true,
   "version": "0.0.0",
-  "type": "module",
   "scripts": {
-    "dev": "concurrently -n \"API,VITE\" -c \"cyan,magenta\" \"node server.js\" \"vite --port 5173\"",
-    "server": "node server.js",
-    "build": "tsc -b && vite build",
-    "lint": "eslint .",
-    "preview": "vite preview"
-  },
-  "dependencies": {
-    "@tailwindcss/vite": "^4.3.0",
-    "cors": "^2.8.6",
-    "dotenv": "^17.4.2",
-    "express": "^4.22.2",
-    "groq-sdk": "^1.2.1",
-    "lucide-react": "^1.17.0",
-    "openai": "^6.39.1",
-    "react": "^19.2.6",
-    "react-dom": "^19.2.6",
-    "tailwindcss": "^4.3.0",
-    "uuid": "^14.0.0"
+    "dev": "concurrently -n \"API,VITE\" -c \"cyan,magenta\" \"npm run dev --prefix backend\" \"npm run dev --prefix webapp\"",
+    "server": "npm run dev --prefix backend",
+    "build": "npm run build --prefix webapp",
+    "lint": "npm run lint --prefix webapp",
+    "install:all": "npm install --prefix backend && npm install --prefix webapp"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
-    "@types/cors": "^2.8.19",
-    "@types/express": "^5.0.6",
-    "@types/node": "^24.12.3",
-    "@types/react": "^19.2.14",
-    "@types/react-dom": "^19.2.3",
-    "@types/uuid": "^10.0.0",
-    "@vitejs/plugin-react": "^6.0.1",
-    "concurrently": "^10.0.1",
-    "eslint": "^10.3.0",
-    "eslint-plugin-react-hooks": "^7.1.1",
-    "eslint-plugin-react-refresh": "^0.5.2",
-    "globals": "^17.6.0",
-    "typescript": "~6.0.2",
-    "typescript-eslint": "^8.59.2",
-    "vite": "^8.0.12"
+    "concurrently": "^10.0.1"
   }
 }
