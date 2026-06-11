@@ -3,6 +3,8 @@ import { v4 as uuidv4 } from "uuid";
 import type { Chat, Message } from "../types";
 import { Role } from "../types";
 
+// --- API helpers ---
+
 async function apiLoadChats(): Promise<Chat[]> {
   try {
     const res = await fetch("/api/chats");
@@ -23,15 +25,50 @@ async function apiLoadChats(): Promise<Chat[]> {
   }
 }
 
-async function apiSaveChats(chats: Chat[]): Promise<void> {
+async function apiCreateChat(id: string, title: string): Promise<void> {
   try {
     await fetch("/api/chats", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(chats),
+      body: JSON.stringify({ id, title }),
     });
   } catch (err) {
-    console.error("Could not save chats to server:", err);
+    console.error("Could not create chat:", err);
+  }
+}
+
+async function apiDeleteChat(chatId: string): Promise<void> {
+  try {
+    await fetch(`/api/chats/${chatId}`, { method: "DELETE" });
+  } catch (err) {
+    console.error("Could not delete chat:", err);
+  }
+}
+
+async function apiRenameChat(chatId: string, title: string): Promise<void> {
+  try {
+    await fetch(`/api/chats/${chatId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    });
+  } catch (err) {
+    console.error("Could not rename chat:", err);
+  }
+}
+
+async function apiAddMessage(
+  chatId: string,
+  message: { id: string; role: string; content: string },
+): Promise<void> {
+  try {
+    await fetch(`/api/chats/${chatId}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(message),
+    });
+  } catch (err) {
+    console.error("Could not save message:", err);
   }
 }
 
@@ -99,6 +136,8 @@ async function fetchAIResponse(
   return fullText;
 }
 
+// --- Hook ---
+
 export function useChat() {
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
@@ -110,7 +149,6 @@ export function useChat() {
   const streamingRef = useRef("");
   const rafId = useRef<number | null>(null);
 
-  // Load chats from server on mount
   useEffect(() => {
     apiLoadChats().then((loaded) => {
       setChats(loaded);
@@ -119,32 +157,22 @@ export function useChat() {
     });
   }, []);
 
-  // Debounced save — fires 400ms after the last change, not inside updaters
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (!isInitialized) return;
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      apiSaveChats(chats);
-    }, 400);
-    return () => {
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-    };
-  }, [chats, isInitialized]);
-
   const activeChat = chats.find((c) => c.id === activeChatId) ?? null;
 
   const createNewChat = useCallback(() => {
+    const id = uuidv4();
+    const title = "New Chat";
     const chat: Chat = {
-      id: uuidv4(),
-      title: "New Chat",
+      id,
+      title,
       messages: [],
       createdAt: new Date(),
       updatedAt: new Date(),
     };
     setChats((prev) => [chat, ...prev]);
-    setActiveChatId(chat.id);
-    return chat.id;
+    setActiveChatId(id);
+    apiCreateChat(id, title);
+    return id;
   }, []);
 
   const deleteChat = useCallback(
@@ -154,6 +182,7 @@ export function useChat() {
       if (activeChatId === chatId) {
         setActiveChatId(remaining[0]?.id ?? null);
       }
+      apiDeleteChat(chatId);
     },
     [activeChatId, chats],
   );
@@ -167,15 +196,17 @@ export function useChat() {
 
       if (!currentChatId) {
         currentChatId = uuidv4();
+        const title = content.slice(0, 40);
         const newChat: Chat = {
           id: currentChatId,
-          title: content.slice(0, 40),
+          title,
           messages: [],
           createdAt: new Date(),
           updatedAt: new Date(),
         };
         setChats((prev) => [newChat, ...prev]);
         setActiveChatId(currentChatId);
+        await apiCreateChat(currentChatId, title);
       } else {
         existingMessages =
           chats.find((c) => c.id === currentChatId)?.messages ?? [];
@@ -188,8 +219,10 @@ export function useChat() {
         timestamp: new Date(),
       };
 
-      // Capture the full message list for the AI call before any state update
       const messagesForAI = [...existingMessages, userMessage];
+
+      const isFirstMessage =
+        chats.find((c) => c.id === currentChatId)?.messages.length === 0;
 
       setChats((prev) =>
         prev.map((c) => {
@@ -202,6 +235,16 @@ export function useChat() {
           };
         }),
       );
+
+      apiAddMessage(currentChatId, {
+        id: userMessage.id,
+        role: userMessage.role,
+        content: userMessage.content,
+      });
+
+      if (isFirstMessage) {
+        apiRenameChat(currentChatId, content.slice(0, 40));
+      }
 
       setIsLoading(true);
 
@@ -253,6 +296,11 @@ export function useChat() {
               };
             }),
           );
+          apiAddMessage(currentChatId, {
+            id: aiMessageId,
+            role: Role.Assistant,
+            content: fullText,
+          });
         } else {
           const text = await fetchAIResponseSimple(messagesForAI);
           const aiMessage: Message = {
@@ -271,6 +319,11 @@ export function useChat() {
               };
             }),
           );
+          apiAddMessage(currentChatId, {
+            id: aiMessageId,
+            role: Role.Assistant,
+            content: text,
+          });
         }
       } catch (err) {
         console.error("AI response failed:", err);
@@ -306,6 +359,7 @@ export function useChat() {
     setChats((prev) =>
       prev.map((c) => (c.id === chatId ? { ...c, title } : c)),
     );
+    apiRenameChat(chatId, title);
   }, []);
 
   return {
