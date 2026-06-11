@@ -1,17 +1,12 @@
 import express from 'express';
 import cors from 'cors';
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
 import 'dotenv/config';
 import Groq from 'groq-sdk';
+import { PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = join(__dirname, 'data');
-const CHATS_FILE = join(DATA_DIR, 'chats.json');
-
-if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
-if (!existsSync(CHATS_FILE)) writeFileSync(CHATS_FILE, '[]', 'utf-8');
+const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
+const prisma = new PrismaClient({ adapter });
 
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 const MODEL = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
@@ -20,35 +15,77 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
-// --- Chat history endpoints ---
+// --- Chat CRUD endpoints ---
 
-app.get('/api/chats', (_req, res) => {
+app.get('/api/chats', async (_req, res) => {
   try {
-    const raw = readFileSync(CHATS_FILE, 'utf-8').trim();
-    const parsed = raw ? JSON.parse(raw) : [];
-    res.json(Array.isArray(parsed) ? parsed : []);
+    const chats = await prisma.chat.findMany({
+      include: { messages: { orderBy: { timestamp: 'asc' } } },
+      orderBy: { updatedAt: 'desc' },
+    });
+    res.json(chats);
   } catch (err) {
-    console.error('chats.json was corrupted, resetting:', err.message);
-    writeFileSync(CHATS_FILE, '[]', 'utf-8');
-    res.json([]);
+    console.error('Failed to load chats:', err.message);
+    res.status(500).json({ error: 'Failed to load chats' });
   }
 });
 
-app.post('/api/chats', (req, res) => {
+app.post('/api/chats', async (req, res) => {
   try {
-    const chats = req.body;
-    if (!Array.isArray(chats)) {
-      return res.status(400).json({ error: 'Body must be an array of chats' });
-    }
-    writeFileSync(CHATS_FILE, JSON.stringify(chats, null, 2), 'utf-8');
+    const { id, title } = req.body;
+    const chat = await prisma.chat.create({
+      data: { id, title: title || 'New Chat' },
+      include: { messages: true },
+    });
+    res.json(chat);
+  } catch (err) {
+    console.error('Failed to create chat:', err.message);
+    res.status(500).json({ error: 'Failed to create chat' });
+  }
+});
+
+app.patch('/api/chats/:id', async (req, res) => {
+  try {
+    const chat = await prisma.chat.update({
+      where: { id: req.params.id },
+      data: { title: req.body.title },
+    });
+    res.json(chat);
+  } catch (err) {
+    console.error('Failed to update chat:', err.message);
+    res.status(500).json({ error: 'Failed to update chat' });
+  }
+});
+
+app.delete('/api/chats/:id', async (req, res) => {
+  try {
+    await prisma.chat.delete({ where: { id: req.params.id } });
     res.json({ ok: true });
   } catch (err) {
-    console.error('Failed to save chats:', err);
-    res.status(500).json({ error: 'Failed to save chats' });
+    console.error('Failed to delete chat:', err.message);
+    res.status(500).json({ error: 'Failed to delete chat' });
   }
 });
 
-// --- OpenAI chat endpoint ---
+app.post('/api/chats/:chatId/messages', async (req, res) => {
+  try {
+    const { chatId } = req.params;
+    const { id, role, content } = req.body;
+    const message = await prisma.message.create({
+      data: { id, chatId, role, content },
+    });
+    await prisma.chat.update({
+      where: { id: chatId },
+      data: { updatedAt: new Date() },
+    });
+    res.json(message);
+  } catch (err) {
+    console.error('Failed to save message:', err.message);
+    res.status(500).json({ error: 'Failed to save message' });
+  }
+});
+
+// --- AI chat endpoints ---
 
 app.post('/api/chat', async (req, res) => {
   const { messages } = req.body;

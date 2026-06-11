@@ -2,3 +2,5 @@ node_modules
 dist
 .env
 backend/data/chats.json
+
+/generated/prisma
